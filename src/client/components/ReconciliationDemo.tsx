@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { ReconciliationStateResponse } from '../../shared/types';
 import { api } from '../api';
+import './reconciliation.css';
 
 interface Props {
   state: ReconciliationStateResponse;
@@ -17,6 +18,7 @@ export const ReconciliationDemo: React.FC<Props> = ({
   onUpdate,
   onError,
 }) => {
+  const [period, setPeriod] = useState<'octoberBacktest' | 'latest'>('latest');
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedSnapshotId, setSelectedSnapshotId] = useState<string | null>(null);
 
@@ -36,9 +38,8 @@ export const ReconciliationDemo: React.FC<Props> = ({
       );
       onUpdate(res.state);
       setSelectedSnapshotId(res.snapshot.snapshotId);
-      setNotice(
-        `Saved pinned snapshot ${res.snapshot.snapshotId} at cutoff ${res.snapshot.cutoffUtc} under ${res.snapshot.ruleVersion} (${res.snapshot.status}).`
-      );
+      setPeriod('octoberBacktest');
+      setNotice('October 18 snapshot saved with its original filings and rule.');
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -53,9 +54,7 @@ export const ReconciliationDemo: React.FC<Props> = ({
     try {
       const res = await api.ingestAmendment();
       onUpdate(res.state);
-      setNotice(
-        'PMET_Q3_2026_v2 (80.0 kt equity → 200.0 kt implied) became verified/available at 2026-10-19T06:15:00Z. Latest is now RECONCILED (200.0 kt); October backtest and saved snapshot remain CONFLICT_WITHHELD.'
-      );
+      setPeriod('latest');
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -71,7 +70,7 @@ export const ReconciliationDemo: React.FC<Props> = ({
       const next = await api.setRuleVersion(ruleVersion);
       onUpdate(next);
       setNotice(
-        `Active reconciliation rule set to ${ruleVersion}. Previously saved snapshots stay strictly pinned to their original rule version and result.`
+        `Now using ${ruleVersion}. Saved snapshots retain their original rules.`
       );
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err));
@@ -80,196 +79,169 @@ export const ReconciliationDemo: React.FC<Props> = ({
     }
   }
 
-  const latest = state.latest;
-  const octBacktest = state.octoberBacktest;
-  const naive = state.naivePublishedComparison;
+  const view = state[period];
+  const total = view.canonical100PctKt;
+  const amendment = state.latest.evidence.find((row) => row.issuerCode === 'PMET');
+  const original = state.octoberBacktest.evidence.find((row) => row.issuerCode === 'PMET');
+  const excludedCount = state.octoberBacktest.excludedAfterCutoff.length;
+  const historical = period === 'octoberBacktest';
 
   return (
-    <div className="section-stack" data-testid="reconciliation-screen">
-      <div className="card">
-        <div className="card-header">
-          <div>
-            <div className="card-eyebrow">03 · Datasets & Point-in-Time History</div>
-            <h2 className="card-title">3 · Point-in-Time Dataset Reconciliation (Datasets)</h2>
-            <p className="card-subtitle">
-              Resolves Andes Resources (60%, 100% consolidated) and Pacific Metals (40%, equity
-              share) to <span className="mono">{state.asset.assetId}</span>, withholds conflicting
-              canonicals, and gates backtests strictly by <span className="mono">first_available_at</span>{' '}
-              UTC cutoff.
-            </p>
-          </div>
-          <div className="action-row">
-            <label className="kv-line" style={{ alignItems: 'center', gap: 6 }}>
-              <span>Active rule:</span>
-              <select
-                aria-label="Active reconciliation rule version"
-                data-testid="select-rule-version"
-                className="select-input"
-                value={state.activeRuleVersion}
-                disabled={busy}
-                onChange={(e) => void handleRuleChange(e.target.value)}
-              >
-                {state.rules.map((r) => (
-                  <option key={r.ruleVersion} value={r.ruleVersion}>
-                    {r.ruleVersion} (±{r.tolerancePct.toFixed(1)}%)
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+    <div className="section-stack recon" data-testid="reconciliation-screen">
+      <div className="scene-head">
+        <div>
+          <h2>Production reconciliation</h2>
+          <p>Compare two filings for the same mine without counting the partner’s share twice.</p>
         </div>
-
-        <div className="action-row" style={{ marginBottom: 14 }}>
+        <div className="action-row">
           <button
             type="button"
-            className={`btn ${state.savedSnapshots.length === 0 ? 'btn-primary' : ''}`}
+            className={`btn ${!activeSnapshot ? 'btn-primary' : ''}`}
             disabled={busy}
             data-testid="btn-save-october-snapshot"
             onClick={() => void handleSaveOctoberSnapshot()}
           >
-            1. Save October Snapshot (2026-10-18 UTC)
+            Save Oct 18 snapshot
           </button>
           <button
             type="button"
-            className={`btn ${state.savedSnapshots.length > 0 && !state.amendmentAvailable ? 'btn-primary' : ''}`}
+            className={`btn ${activeSnapshot && !state.amendmentAvailable ? 'btn-primary' : ''}`}
             disabled={busy || state.amendmentAvailable}
             data-testid="btn-ingest-amendment"
             onClick={() => void handleIngestAmendment()}
           >
-            {state.amendmentAvailable
-              ? 'PMET_Q3_2026_v2 Available (Oct 19 06:15 UTC)'
-              : '2. Make Late Amendment Available (PMET v2)'}
+            {state.amendmentAvailable ? 'Amendment applied' : 'Apply amendment'}
           </button>
         </div>
+      </div>
 
-        {notice && (
-          <div className="callout callout-pass" style={{ marginBottom: 14 }} role="status">
-            {notice}
-          </div>
-        )}
-
-        {/* Three-Way Comparison: Raw Union vs Latest Reconciled vs Backtest Cutoff */}
-        <div className="grid-3">
-          <div className="card card-recessed lane-card lane-card--fail">
-            <div className="card-header">
-              <div>
-                <div className="card-eyebrow">Naive Aggregation</div>
-                <h3 className="card-title">Raw Template Union</h3>
-              </div>
-              <span className="badge badge-fail">Double-counted</span>
-            </div>
-            <div
-              className="metric-value metric-value--hero tabular"
-              style={{ color: 'var(--fail-ink)' }}
-              data-testid="raw-union-kt"
-            >
-              {latest.rawUnionKt.toFixed(1)} kt
-            </div>
-            <p className="card-subtitle" style={{ marginTop: 8 }}>
-              Naive <span className="mono">SUM(reported_kt)</span> adds ANDR 100% consolidated +
-              PMET 40% equity (+{latest.doubleCountDeltaKt.toFixed(1)} kt inflated).
-            </p>
-          </div>
-
-          <div
-            className={`card card-elevated lane-card ${
-              latest.status === 'RECONCILED' ? 'lane-card--pass' : 'lane-card--warn'
-            }`}
-            data-testid="latest-reconciled-card"
-          >
-            <div className="card-header">
-              <div>
-                <div className="card-eyebrow">Live Canonical View</div>
-                <h3 className="card-title">Latest Dataset View</h3>
-              </div>
-              <span
-                className={`badge ${
-                  latest.status === 'RECONCILED' ? 'badge-pass' : 'badge-warn'
-                }`}
-                data-testid="latest-status-badge"
+      <section className="recon-panel">
+        <div className="recon-timeline" role="group" aria-label="View available filings by date">
+          {(['octoberBacktest', 'latest'] as const).map((key) => {
+            const data = state[key];
+            const past = key === 'octoberBacktest';
+            return (
+              <button
+                type="button"
+                key={key}
+                aria-pressed={period === key}
+                data-testid={past ? 'october-backtest-card' : 'latest-reconciled-card'}
+                onClick={() => { setPeriod(key); setNotice(null); }}
               >
-                {latest.status}
-              </span>
+                <span className="recon-stop" />
+                <span className="recon-date">
+                  <strong>{past ? 'Oct 18' : state.amendmentAvailable ? 'Oct 19' : 'Latest'}</strong>
+                  <span>{past ? '23:59 UTC' : state.amendmentAvailable ? '06:15 UTC · Latest' : 'Original filings'}</span>
+                </span>
+                <span className="recon-event">
+                  {past ? 'Backtest cutoff' : state.amendmentAvailable ? 'Revised production' : 'Awaiting amendment'}
+                </span>
+                <span className={`badge ${data.status === 'RECONCILED' ? 'badge-pass' : 'badge-warn'}`}>
+                  {data.status === 'RECONCILED' ? 'Reconciled' : 'Withheld'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="recon-layout">
+          <div className="recon-mine">
+            <div className="recon-title">
+              <h3>{view.assetName}</h3>
+              <span>{view.period} · Copper</span>
             </div>
-            <div
-              className="metric-value metric-value--hero tabular"
-              style={{
-                color: latest.status === 'RECONCILED' ? 'var(--pass-ink)' : 'var(--warn-ink)',
-              }}
-              data-testid="latest-canonical-kt"
-            >
-              {latest.canonical100PctKt !== null
-                ? `${latest.canonical100PctKt.toFixed(1)} kt`
-                : 'Withheld (NULL)'}
+            <div className="recon-shares" aria-label="Mine ownership">
+              {view.evidence.map((row) => (
+                <div key={row.issuerCode} data-issuer={row.issuerCode} style={{flex: row.ownershipPct}}>
+                  <span>{row.issuerName}</span>
+                  <strong>{row.ownershipPct}%</strong>
+                </div>
+              ))}
             </div>
-            <p className="card-subtitle" style={{ marginTop: 8 }}>
-              Comparable 100%: ANDR {latest.andrImplied100PctKt?.toFixed(1)} kt vs PMET{' '}
-              {latest.pmetImplied100PctKt?.toFixed(1)} kt ({latest.discrepancyPct?.toFixed(2)}%
-              delta · {latest.ruleVersion}).
-            </p>
+            <div className="recon-table">
+              <div className="recon-row recon-legend"><span>Filing</span><span>Reported</span><span>Whole mine</span></div>
+              {view.evidence.map((row) => (
+                <div key={row.issuerCode} className="recon-row">
+                  <div>
+                    <strong>{row.issuerName}</strong>
+                    <span>{row.reportingBasis === 'EQUITY_SHARE' ? row.ownershipPct + '% equity share' : '100% consolidated'}</span>
+                  </div>
+                  <div>
+                    <strong>{row.reportedKt.toFixed(1)} kt</strong>
+                    <span>{row.reportingBasis === 'EQUITY_SHARE' ? '÷ ' + row.ownershipPct + '%' : 'Already at 100%'}</span>
+                  </div>
+                  <strong key={row.obsId} className="recon-figure">{row.implied100PctKt.toFixed(1)} kt</strong>
+                </div>
+              ))}
+            </div>
           </div>
-
-          <div
-            className={`card card-elevated lane-card ${
-              octBacktest.status === 'RECONCILED' ? 'lane-card--pass' : 'lane-card--copper'
-            }`}
-            data-testid="october-backtest-card"
-          >
-            <div className="card-header">
-              <div>
-                <div className="card-eyebrow">Historical As-Of Cutoff</div>
-                <h3 className="card-title">Backtest · As Of Oct 18 UTC</h3>
-              </div>
-              <span
-                className={`badge ${
-                  octBacktest.status === 'RECONCILED' ? 'badge-pass' : 'badge-warn'
-                }`}
-                data-testid="backtest-status-badge"
-              >
-                {octBacktest.status}
-              </span>
-            </div>
-            <div
-              className="metric-value metric-value--copper tabular"
-              style={{ fontSize: 22 }}
-              data-testid="backtest-canonical-kt"
+          <div className="recon-result" aria-live="polite">
+            <div>Mine production · {historical ? 'Oct 18 cutoff' : 'Latest'}</div>
+            <strong
+              className="recon-figure"
+              key={period + view.status}
+              data-testid={historical ? 'backtest-canonical-kt' : 'latest-canonical-kt'}
+              style={{ color: total === null ? 'var(--warn-ink)' : 'var(--pass-ink)' }}
             >
-              {octBacktest.canonical100PctKt !== null
-                ? `${octBacktest.canonical100PctKt.toFixed(1)} kt`
-                : 'Withheld (200 vs 185 kt)'}
-            </div>
-            <p className="card-subtitle" style={{ marginTop: 8 }}>
-              Strictly <span className="mono">first_available_at &lt;= 2026-10-18T23:59:59Z</span>.
-              Excluded post-cutoff filings: <strong>{octBacktest.excludedAfterCutoff.length}</strong>
-              .
+              {total === null ? 'Withheld' : total.toFixed(1) + ' kt'}
+            </strong>
+            <p>
+              {total === null
+                ? `The filings disagree by ${view.discrepancyPct?.toFixed(1)}%, above the ${view.tolerancePct}% limit.`
+                : view.discrepancyPct === 0
+                  ? 'Both filings agree when converted to total mine production.'
+                  : `The ${view.discrepancyPct}% gap is within the ${view.tolerancePct}% limit. The result averages both estimates.`}
             </p>
+            <div className="recon-sum">
+              <span>Adding both filings</span>
+              <strong data-testid="raw-union-kt">{view.rawUnionKt.toFixed(1)} kt</strong>
+            </div>
+            {total !== null && total > 0 ? (
+              <div className="recon-delta">
+                <span>Overstatement avoided</span>
+                <strong>{((view.rawUnionKt - total) * 100 / total).toFixed(0)}%</strong>
+              </div>
+            ) : <div className="recon-reason">Andes already includes Pacific’s share.</div>}
           </div>
         </div>
+        <div className="recon-note" role="status">
+          <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>
+          </svg>
+          {notice || (state.amendmentAvailable
+            ? <span data-testid="lookahead-proof">
+                Pacific revised {original?.reportedKt} kt to {amendment?.reportedKt} kt. The correction was published Oct 18 but first available Oct 19, so the Oct 18 view excludes it.
+              </span>
+            : 'Save the Oct 18 result, then apply the late amendment to compare what was known on each date.')}
+        </div>
+      </section>
 
-        {state.amendmentAvailable && (
-          <div className="callout callout-accent" style={{ marginTop: 14 }} data-testid="lookahead-proof">
-            <strong>Look-ahead prevention check:</strong>{' '}
-            <span className="mono">PMET_Q3_2026_v2</span> has an earlier{' '}
-            <span className="mono">source_published_at</span> (
-            <span className="mono">2026-10-18T17:45:00Z</span>), so a naive filter on source
-            publication date would leak <strong>{naive.status}</strong> (
-            {naive.canonical100PctKt?.toFixed(1)} kt) into the Oct 18 backtest. Because the dataset
-            first verified and made it available at{' '}
-            <span className="mono">2026-10-19T06:15:00Z</span>, the true availability backtest stays{' '}
-            <strong>{octBacktest.status}</strong> (200.0 kt vs. 185.0 kt implied).
-          </div>
-        )}
+      <div className="recon-rules">
+        <label>Reconciliation rule
+          <select
+            aria-label="Active reconciliation rule version"
+            data-testid="select-rule-version"
+            className="select-input"
+            value={state.activeRuleVersion}
+            disabled={busy}
+            onChange={(e) => void handleRuleChange(e.target.value)}
+          >
+            {state.rules.map((r) => (
+              <option key={r.ruleVersion} value={r.ruleVersion}>
+                {r.ruleVersion} (±{r.tolerancePct.toFixed(1)}%)
+              </option>
+            ))}
+          </select>
+        </label>
+        <span>Oct 18 cutoff · {excludedCount} later {excludedCount === 1 ? 'filing' : 'filings'} excluded</span>
       </div>
 
       {/* Saved Pinned Snapshots */}
       <div className="card lane-card lane-card--copper" data-testid="saved-snapshots-card">
         <div className="card-header">
           <div>
-            <div className="card-eyebrow">Immutable Point-in-Time Record</div>
-            <h3 className="card-title">Pinned As-Of Snapshots ({state.savedSnapshots.length})</h3>
+            <h3 className="card-title">Saved snapshots ({state.savedSnapshots.length})</h3>
             <p className="card-subtitle">
-              Each snapshot pins the UTC cutoff, reconciliation result, exact source evidence
-              observations, and rule version hash.
+              Each snapshot preserves the cutoff, source filings, result and rule in effect at the time.
             </p>
           </div>
         </div>
@@ -371,8 +343,7 @@ export const ReconciliationDemo: React.FC<Props> = ({
           </div>
         ) : (
           <div className="callout">
-            Click <strong>1. Save October Snapshot (2026-10-18 UTC)</strong> before making the late
-            amendment available to pin the original conflict result, evidence, and rule version.
+            Choose <strong>Save Oct 18 snapshot</strong> to preserve the original evidence.
           </div>
         )}
       </div>
@@ -381,17 +352,22 @@ export const ReconciliationDemo: React.FC<Props> = ({
       <div className="card">
         <div className="card-header">
           <div>
-            <div className="card-eyebrow">Bitemporal Lineage</div>
             <h3 className="card-title">
-              Append-Only Source Observations ({state.allObservations.length})
+              Filing history ({state.allObservations.length})
             </h3>
             <p className="card-subtitle">
-              All raw issuer disclosures remain preserved with distinct source publication,
-              ingestion, and first verified availability timestamps.
+              Publication, ingestion and verification times are recorded separately for every filing.
+              {state.amendmentAvailable && (
+                <> Filtering by publication date alone would have shown {state.naivePublishedComparison.canonical100PctKt?.toFixed(1)} kt on Oct 18, before the correction was available.</>
+              )}
             </p>
           </div>
         </div>
 
+        <div className="action-row recon-status">
+          Oct 18 <span className="badge" data-testid="backtest-status-badge">{state.octoberBacktest.status}</span>
+          Latest <span className="badge" data-testid="latest-status-badge">{state.latest.status}</span>
+        </div>
         <div className="table-wrap">
           <table>
             <thead>

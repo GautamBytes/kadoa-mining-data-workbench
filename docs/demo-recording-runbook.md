@@ -1,65 +1,67 @@
-# Demo Recording Runbook (75–90 Seconds)
+# Record Cordillera in four minutes
 
-**Framing**: Present this as an independent Kadoa-inspired local prototype built around one synthetic mining dataset (`MINE_CL_CORDILLERA`, Andes Resources 60% consolidated + Pacific Metals 40% equity share + 1 late amendment), using local loopback HTML/PDF fixtures, SQLite WAL, a real restartable Node worker process, and mock Snowflake delivery.
+Open [Pipelines](http://127.0.0.1:4310/#pipelines) on the local recording server. Use a 16:9 browser window, ideally 1440 × 810 or larger. Click **Reset demo** in the recording instance before each take. Check that the published value reads **192.0 kt** and the verification panel says **Awaiting extraction**. Keep the browser at the top of the page.
 
-## 0. Portable Setup (Fresh Disposable Recording DB)
+Read the quoted paragraphs. The bold lines are cues. Let each result sit on screen for a moment.
 
-From the repository root:
+## 0:00 to 0:20 · Open on the source table
 
-```bash
-npm install
-npm run build
-rm -rf /tmp/kadoa-recording
-DB_PATH=/tmp/kadoa-recording/workbench.db PORT=4310 npm start
+**Point to the two copper columns in the first row.**
+
+> Hey, I’m Gautam. One of these numbers is 178 and the other is 200. They’re both correct, but choosing the wrong one would understate this mine’s copper production by 11%. I built three small prototypes for Kadoa around this one mine, using synthetic filings.
+
+## 0:20 to 1:35 · Pipelines
+
+**Click Run baseline, then Test repair. Pause on the red column.**
+
+> The original parser expected four columns. The company added a fifth, so the extraction failed. That’s the easy failure to catch. Here’s the one I was more interested in.
+>
+> This repair gets the parser running again. All four standard checks pass. We have a number, it’s in range, and the row looks complete. But the parser is reading payable copper. The analyst asked for contained copper.
+>
+> So I added two checks. Which column did the value come from? And when I run the same parser over last quarter’s figures, do I still get the 192 we already verified? Here it reads 171 instead.
+
+**Click Try publishing repair. Point to the unchanged published figure. Then click Test correction and Publish correction.**
+
+> Even if I try to publish it, the server blocks it. The last good value stays available. Now I’ll run the corrected parser. The highlight moves one column to the right, the checks pass, and we can publish 200 thousand tonnes to the simulated destination.
+
+## 1:35 to 2:40 · Monitors
+
+**Click Monitors, then Run baseline. Wait for Skipped on the left.**
+
+> There’s an earlier problem too. What if a filing never makes it to the parser? Here, two companies report on the same mine almost simultaneously. The worker is still reading Andes when Pacific files. In this first setup, the second report gets skipped.
+
+**Click Run with queue. Point to Saved to disk. Click Restart worker.**
+
+> On the right, I’ve saved the original documents and queued the work in SQLite. Pacific is waiting on disk. I’m going to restart the actual worker while that filing is waiting.
+>
+> You can see the process ID change. The new worker picks up Pacific and extracts 74 thousand tonnes. Now we have both reports.
+
+**Click Replay filing. Keep the two results in view.**
+
+> And if the same filing comes in again, its revision and content hash identify it as a repeat. The replay count goes up, but we still have just two results.
+
+## 2:40 to 3:45 · Datasets
+
+**Click Datasets. Point to the ownership split, then click Save Oct 18 snapshot.**
+
+> Now we have both numbers. Can we add them? Andes reports production for the entire mine, even though it owns 60%. Pacific only reports its 40% share. So adding them would count Pacific’s share twice.
+>
+> There’s another issue. Pacific’s 74 implies 185 for the whole mine. Andes says 200. That’s outside the tolerance, so I’ve withheld the total. Let’s save what an analyst knew on October 18.
+
+**Click Apply amendment. Show 200 kt and 40%. Switch to Oct 18, then Oct 19.**
+
+> Pacific corrects its share to 80. Now both reports imply 200. Adding them would give us 280, a 40% overstatement.
+>
+> The correction was dated October 18, but our system only had it on the 19th. If I go back a day, the conflict is still there. That keeps tomorrow’s information out of yesterday’s backtest.
+
+## 3:45 to 4:00 · Finish on the reconciled result
+
+> What I wanted to show is how an analyst could check where that 200 came from, whether we captured both filings, and when the number was actually available. Thanks for watching.
+
+## Restart the local server if needed
+
+From the existing project folder, run the following commands with Node.js 22.15 or later. Leave the terminal open while recording. Stop the server with Control-C.
+
+```sh
+DB_PATH="$(mktemp -d)/recording.db" PORT=4310 npm start
 ```
-
-Open `http://127.0.0.1:4310` in Chromium at `1440 × 900`. Confirm the header shows `Independent prototype · synthetic filings & mock destinations` and a green `Worker wrk-... · PID ...` badge.
-
----
-
-## Beat 1 — Durable Workflow Triggers (~30 s, Lead Demo)
-
-1. Stay on **1 · Durable Triggers**.
-2. Click **Run Baseline Burst**.
-   - **Point out**: Under Kadoa's documented skip-on-busy behavior, `ANDR_Q3_2026_v1` extracts (`200.0 kt`), while `PMET_Q3_2026_v1` arrives mid-run and is marked `SKIPPED_TARGET_BUSY` (`1/2` extracted, `1` skipped).
-3. Click **1. Publish Durable Burst** in the right-hand Durable Outbox card.
-   - **Point out**: Baseline stays untouched (`1` skipped). Both filings' exact HTML/PDF bytes are archived with SHA-256 hashes; Filing #1 completes under Worker #1's PID while Filing #2 (`PMET_Q3_2026_v1`) stays persisted as `QUEUED`.
-4. Note the active worker PID in the green badge, then click **2. Restart Worker & Drain**.
-   - **Point out**: A new OS worker PID spawns, drains `PMET_Q3_2026_v1` from its verified archived bytes (`74.0 kt`), and reaches `2/2 committed · 0 dropped` across `2` distinct worker PIDs.
-5. Click **3. Replay Filing #2** (and optionally **Run Mid-Claim Crash & Recovery Test**).
-   - **Point out**: Replays deduplicate (`Replays deduplicated: 1`, committed results stay `2`). Mid-claim crash stops Worker A pre-commit (`0` rows), recovers under Worker B on attempt #2, and keeps `1` committed result even after a forced re-attempt.
-
----
-
-## Beat 2 — Repair Verification Gate (~25 s, Pipelines)
-
-1. Click tab **2 · Repair Verification**.
-   - **Point out**: Last good dataset job is pinned to `job_andr_q2_baseline_01` (`rev1`, `192.0 kt`), `1` baseline delivery at mock Snowflake.
-2. Click **1. Run rev1 (Baseline fails)** → shows `FAILED_EXTRACT` (`LAYOUT_DRIFT`) on the 5-column Q3 fixture.
-3. Click **2. Run rev2 (Bad repair · 178 kt)**.
-   - **Point out**: All four `[DQ]` checks (presence, uniqueness, numeric range, completeness) are **PASS**, yet `rev2` extracted `178.0 kt` from `"Payable Cu (kt)"` into `contained_cu_kt`. The Semantic Gate marks it **BLOCKED**, highlights `"Payable Cu (kt)"` (`Col 3`) in red on the source table, flags the comparative Q2 drift (`171.0 kt` vs. `192.0 kt`), leaves `job_andr_q2_baseline_01` published, and records **0** `rev2` deliveries.
-4. Click **Try Publish rev2** → server returns `409 Conflict` (`Bad candidate (rev2) deliveries` remains `0`).
-5. Click **3. Run rev3 (Corrected · 200 kt)** → green `"Contained Cu (kt)"` (`Col 4`), comparative Q2 `192.0 kt` (`+0.00%`), verdict **PASSED**.
-6. Click **4. Publish & Deliver rev3**, then click **Retry Delivery rev3 (Dedup)**.
-   - **Point out**: Published contained Cu advances to `200.0 kt` with `DELIVERED (rev3)` status and `1` clean new delivery (`2` total including baseline); retry deduplicates cleanly at the mock Snowflake destination (`rev3 dupes blocked: 1`).
-   - *(Optional recovery beat)*: Toggle **Simulate Destination 503** before clicking **4. Publish & Deliver rev3** to see publication commit (`200.0 kt`) while delivery stays `FAILED_RETRYABLE (rev3)` in the amber pending-delivery banner across reloads/restarts; restore the destination and click **Retry Delivery (rev3)** to complete delivery once on the same stable `delivery_key`.
-
----
-
-## Beat 3 — Point-in-Time Dataset Reconciliation (~25 s, Datasets)
-
-1. Click tab **3 · Point-in-Time Reconciliation**.
-   - **Point out**: Raw template union shows **`274.0 kt`** (double-counting Cordillera across ANDR 100% consolidated + PMET 40% equity). Both Latest and October Backtest withhold canonical output (`CONFLICT_WITHHELD`: `200.0 kt` vs. `185.0 kt` implied, `-7.5%`).
-2. Click **1. Save October Snapshot (2026-10-18 UTC)**.
-   - **Point out**: Pinned snapshot records `CONFLICT_WITHHELD`, `200.0 vs 185.0 kt`, `recon-v1.0.0`, and evidence `[ANDR_Q3_2026_v1, PMET_Q3_2026_v1]`.
-3. Click **2. Make Late Amendment Available (PMET v2)**.
-   - **Point out**:
-     - **Latest Dataset View** resolves cleanly to **`RECONCILED · 200.0 kt`** (eliminating the `280.0 kt` raw double-count).
-     - **Backtest · As Of Oct 18 UTC** and the **Pinned October Snapshot** BOTH stay **`CONFLICT_WITHHELD` (`200.0 vs 185.0 kt`)**, even though `PMET_Q3_2026_v2` carries an earlier `source_published_at` (`2026-10-18T17:45:00Z`), because it first became verified/available at `2026-10-19T06:15:00Z`!
-4. Optional quick proof: switch **Active rule** to `recon-v1.1.0 (±10.0%)` and point out that the saved October snapshot remains strictly pinned to `recon-v1.0.0` and `CONFLICT_WITHHELD`.
-
----
-
-## Reset Between Takes
-
-Click **Reset Demo** in the top-right corner (or stop the server and delete `/tmp/kadoa-recording`). All three screens reset cleanly to opening state with a live worker process.

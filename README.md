@@ -18,7 +18,7 @@ An independent, strictly local TypeScript prototype exploring three institutiona
 
 ## Three Workflows
 
-1. **Durable Workflow Triggers (Lead Demo)** — Isolates Kadoa's documented `skip-on-busy` trigger behavior from a SQLite WAL durable trigger outbox backed by an immutable filing byte archive and a separate OS child-process worker (`src/server/worker.ts`). Proves Filing #2 survives a real OS worker PID restart while queued, recovers after a pre-commit mid-claim worker stop via lease expiry, and commits strictly one extraction result per `(lane, filing_id, doc_revision, doc_hash)` even under replay or forced re-attempts.
+1. **Durable Workflow Triggers** — Isolates Kadoa's documented `skip-on-busy` trigger behavior from a SQLite WAL durable trigger outbox backed by an immutable filing byte archive and a separate OS child-process worker (`src/server/worker.ts`). Proves Filing #2 survives a real OS worker PID restart while queued, recovers after a pre-commit mid-claim worker stop via lease expiry, and commits strictly one extraction result per `(lane, filing_id, doc_revision, doc_hash)` even under replay or forced re-attempts.
 2. **Repair Verification Gate (Pipelines)** — Runs three executable parser revisions (`rev1.ts`, `rev2.ts`, `rev3.ts`) against the real synthetic fixtures. Shows bad candidate `rev2` passing all four ordinary Data Quality checks (presence, uniqueness, numeric range, row completeness) while extracting `178.0 kt` from `"Payable Cu (kt)"` into `contained_cu_kt`. The Semantic Gate blocks promotion using source-column evidence and comparative Q2 anchor drift, keeps `job_andr_q2_baseline_01` (`192.0 kt`) pinned with zero `rev2` deliveries, and persists durable delivery intents (`publication_delivery_intents`) atomically with publication so mock Snowflake `503` outages remain visible and retryable across server restarts while deduplicating repeated retries on a stable `delivery_key`.
 3. **Point-in-Time Dataset Reconciliation (Datasets)** — Preserves both raw issuer rows (`274.0 kt` → `280.0 kt` raw double-count), tracks `source_published_at`, `ingested_at`, and `first_available_at` as separate UTC timestamps, validates explicitly zoned ISO-8601 cutoffs (`Z` or `±HH:MM`, rejecting invalid/unzoned inputs with HTTP `400`), compares parsed instants inclusively on `first_available_at <= cutoff`, withholds canonical output when comparable 100%-basis values conflict (`200.0` vs. `185.0 kt`), canonicalizes cutoff timestamps for snapshot identity/hashes, and pins saved snapshots to their cutoff, result, evidence, and reconciliation rule version (`recon-v1.0.0`).
 
@@ -32,7 +32,7 @@ npm run build
 DB_PATH=/tmp/kadoa-demo/workbench.db PORT=4310 npm start
 ```
 
-Open `http://127.0.0.1:4310`. Use **Reset Demo** in the top bar (or `DB_PATH=... npm run reset`) to return cleanly to the opening Cordillera state.
+Open `http://127.0.0.1:4310/#pipelines` for the recording, or use `#monitors` and `#datasets` to open the other views. Use **Reset demo** in the top bar (or `DB_PATH=... npm run reset`) to return cleanly to the opening Cordillera state.
 
 ## Verification Commands
 

@@ -366,3 +366,47 @@ test('Responsive layouts (1440x900 desktop & 390x844 mobile) have zero horizonta
   expect(guards.consoleErrors).toEqual([]);
   expect(guards.pageErrors).toEqual([]);
 });
+
+test('Recording opens on Pipelines and preserves both dates after a correction', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(baseUrl + '/#pipelines');
+  await expect(page.getByRole('heading', { name: 'Extraction review' })).toBeVisible();
+  await page.getByTestId('btn-reset-demo').click();
+  await page.getByTestId('btn-eval-rev1').click();
+  await page.getByTestId('btn-eval-rev2').click();
+  await expect(page.getByText('11% too low')).toBeInViewport();
+  await expect(page.getByTestId('semantic-gate-status')).toBeInViewport();
+  await page.getByTestId('btn-eval-rev3').click();
+  await expect(page.getByText('11% too low')).toHaveCount(0);
+  await page.getByTestId('btn-publish-rev3').click();
+  await expect(page.getByTestId('published-cu-kt')).toHaveText('200.0 kt');
+
+  await page.getByTestId('tab-triggers').click();
+  await page.getByTestId('btn-run-baseline').click();
+  await page.getByTestId('btn-run-durable-burst').click();
+  await expect(page.getByTestId('durable-lane').getByText('Saved to disk')).toBeInViewport();
+  await page.getByTestId('btn-restart-worker').click();
+  await page.getByTestId('btn-replay-trigger').click();
+  await expect(page.getByTestId('durable-replays-count')).toHaveText('1');
+  await expect(page.getByTestId('durable-lane').getByText('74.0 kt')).toBeInViewport();
+
+  await page.getByTestId('tab-reconciliation').click();
+  await page.getByTestId('btn-save-october-snapshot').click();
+  await page.getByTestId('btn-ingest-amendment').click();
+  await expect(page.getByTestId('latest-canonical-kt')).toHaveText('200.0 kt');
+  await expect(page.getByText('Overstatement avoided')).toBeInViewport();
+  await expect(page.getByTestId('lookahead-proof')).toBeInViewport();
+  await page.getByTestId('october-backtest-card').click();
+  await expect(page.getByTestId('backtest-canonical-kt')).toHaveText('Withheld');
+  await expect(page.getByTestId('raw-union-kt')).toHaveText('274.0 kt');
+  await page.getByTestId('latest-reconciled-card').click();
+  await expect(page.getByTestId('raw-union-kt')).toHaveText('280.0 kt');
+  await page.getByRole('button', { name: 'Use dark theme' }).click();
+  await expect(page.getByRole('button', { name: 'Use light theme' })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByTestId('durable-committed-count')).toHaveText('2');
+  await page.getByTestId('btn-reset-demo').click();
+  await expect(page.getByTestId('durable-committed-count')).toHaveText('0');
+  await page.getByTestId('tab-repair').click();
+  await expect(page.getByTestId('published-cu-kt')).toHaveText('192.0 kt');
+});

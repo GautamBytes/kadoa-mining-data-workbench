@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { TriggersStateResponse } from '../../shared/types';
 import { api } from '../api';
+import './triggers.css';
 
 interface Props {
   state: TriggersStateResponse;
@@ -8,6 +9,57 @@ interface Props {
   setBusy: (b: boolean) => void;
   onUpdate: (next: TriggersStateResponse) => void;
   onError: (msg: string | null) => void;
+}
+
+const filings = [
+  { id: 'ANDR_Q3_2026', issuer: 'Andes Resources' },
+  { id: 'PMET_Q3_2026', issuer: 'Pacific Metals' },
+];
+
+type Lane = TriggersStateResponse['lanes']['baseline_skip'];
+
+function FilingPaths({ lane }: { lane: Lane }) {
+  return (
+    <div className="filing-paths">
+      {filings.map(({ id, issuer }) => {
+        const trigger = lane.triggers.find((row) => row.filingId === id);
+        const result = lane.results.find((row) => row.triggerId === trigger?.triggerId);
+        const status = trigger?.status ?? 'READY';
+        const step = {
+          READY: 'Awaiting run',
+          CLAIMED: 'Processing',
+          COMPLETED: `PID ${result?.workerPid}`,
+          SKIPPED_TARGET_BUSY: 'Worker busy',
+          QUEUED: 'Saved to disk',
+        }[status];
+        const output = {
+          READY: 'Pending',
+          CLAIMED: 'Running',
+          COMPLETED: `${result?.extractedKt.toFixed(1)} kt`,
+          SKIPPED_TARGET_BUSY: 'Skipped',
+          QUEUED: 'Queued',
+        }[status];
+        return (
+          <div key={id} className="filing-path" data-status={status}>
+            <div className="filing-source">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+                <path d="M5 2h9l5 5v15H5zM14 2v6h5M8 12h8M8 16h6" />
+              </svg>
+              <div>{issuer}<small>Q3 2026</small></div>
+            </div>
+            <div className="filing-track" key={step}><span>{step}</span></div>
+            <div className="filing-output" key={output}>
+              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="10" cy="10" r="8"/>
+                <path d={result ? 'M6 10l3 3 5-6' : status === 'SKIPPED_TARGET_BUSY' ? 'M7 7l6 6m0-6-6 6' : 'M10 5v5l3 2'} />
+              </svg>
+              {output}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 export const TriggersDemo: React.FC<Props> = ({ state, busy, setBusy, onUpdate, onError }) => {
@@ -50,353 +102,130 @@ export const TriggersDemo: React.FC<Props> = ({ state, busy, setBusy, onUpdate, 
 
   return (
     <div className="section-stack" data-testid="triggers-screen">
-      <div className="card">
-        <div className="card-header">
-          <div>
-            <div className="card-eyebrow">01 · Monitors & Triggers</div>
-            <h2 className="card-title">1 · Durable Workflow Triggers (Lead Demo)</h2>
-            <p className="card-subtitle">
-              Reproduces Kadoa’s documented skip-on-busy trigger behavior side by side with a durable
-              SQLite outbox, immutable filing byte archive, real OS worker restart, and mid-claim
-              crash recovery.
-            </p>
-          </div>
-          <div className="action-row">
-            {state.activeWorker ? (
-              <span className="badge badge-pass tabular" data-testid="active-worker-badge">
-                Worker {state.activeWorker.workerInstanceId} · PID {state.activeWorker.pid}
-              </span>
-            ) : (
-              <span className="badge badge-warn">Worker stopped</span>
-            )}
-          </div>
+      <div className="scene-head">
+        <div>
+          <h2>Filing recovery</h2>
+          <p>The Pacific Metals report arrives while the worker is processing the Andes Resources filing.</p>
         </div>
-
-        {notice && (
-          <div className="callout callout-pass" style={{ marginBottom: 12 }} role="status">
-            {notice}
-          </div>
+        {state.activeWorker ? (
+          <span className="filing-worker" data-testid="active-worker-badge">
+            Worker online · PID {state.activeWorker.pid}
+          </span>
+        ) : (
+          <span className="badge badge-warn">Worker stopped</span>
         )}
+      </div>
 
-        <div className="grid-2">
-          {/* Isolated Baseline Lane */}
-          <div
-            className={`card card-recessed lane-card ${
-              baseline.summary.skippedCount > 0 ? 'lane-card--fail' : 'lane-card--neutral'
-            }`}
-            data-testid="baseline-lane"
-          >
-            <div className="card-header">
-              <div>
-                <div className="card-eyebrow">Before · Documented Skip-on-Busy</div>
-                <h3 className="card-title">Baseline · Skip-on-Busy (Isolated)</h3>
-                <p className="card-subtitle">
-                  Filing #2 arrives while Filing #1 is extracting and is dropped without queueing.
-                </p>
-              </div>
-              <span
-                className={`badge ${
-                  baseline.summary.skippedCount > 0 ? 'badge-fail' : 'badge-neutral'
-                }`}
-                data-testid="baseline-status-badge"
-              >
-                {baseline.summary.skippedCount > 0
-                  ? `${baseline.summary.committedResultsCount}/2 extracted · ${baseline.summary.skippedCount} skipped`
-                  : 'Ready to run'}
-              </span>
+      <div className="filing-comparison">
+        <section className="filing-lane" data-testid="baseline-lane">
+          <div className="filing-heading">
+            <div>
+              <h3>Skip when busy</h3>
+              <p>Process only what the worker can take.</p>
             </div>
-
-            <div className="action-row" style={{ marginBottom: 12 }}>
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                data-testid="btn-run-baseline"
-                onClick={() =>
-                  void runAction(api.runBaselineBurst, (next) => {
-                    onUpdate(next);
-                    setNotice(
-                      'Baseline burst finished: ANDR_Q3_2026_v1 extracted; PMET_Q3_2026_v1 was skipped mid-run.'
-                    );
-                  })
-                }
-              >
-                Run Baseline Burst
-              </button>
+            <div className="filing-total" data-testid="baseline-status-badge"
+              style={{ color: baseline.summary.skippedCount ? 'var(--fail-ink)' : undefined }}>
+              <strong data-testid="baseline-committed-count">{baseline.summary.committedResultsCount}</strong>
+              {' / 2'}<small>extracted</small>
             </div>
-
-            <div className="metric-strip" style={{ marginBottom: 12 }}>
-              <div className="metric-box">
-                <div className="metric-label">Filings published</div>
-                <div className="metric-value tabular">{baseline.summary.publishedCount}</div>
-              </div>
-              <div className="metric-box">
-                <div className="metric-label">Skipped mid-run</div>
-                <div
-                  className="metric-value tabular"
-                  style={{
-                    color: baseline.summary.skippedCount > 0 ? 'var(--fail-ink)' : undefined,
-                  }}
-                  data-testid="baseline-skipped-count"
-                >
-                  {baseline.summary.skippedCount}
-                </div>
-              </div>
-              <div className="metric-box">
-                <div className="metric-label">Committed extractions</div>
-                <div className="metric-value tabular" data-testid="baseline-committed-count">
-                  {baseline.summary.committedResultsCount}
-                </div>
-              </div>
-            </div>
-
-            {baseline.triggers.length > 0 ? (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Filing rev</th>
-                      <th>Bound hash</th>
-                      <th>Trigger status</th>
-                      <th>Extracted</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {baseline.triggers.map((t) => {
-                      const res = baseline.results.find(
-                        (r) => r.filingId === t.filingId && r.docHash === t.docHash
-                      );
-                      return (
-                        <tr key={t.triggerId}>
-                          <td className="mono">
-                            {t.filingId}_{t.docRevision}
-                          </td>
-                          <td className="mono">{t.docHash.slice(0, 10)}</td>
-                          <td>
-                            <span
-                              className={`badge ${
-                                t.status === 'COMPLETED' ? 'badge-pass' : 'badge-fail'
-                              }`}
-                            >
-                              {t.status}
-                            </span>
-                          </td>
-                          <td className="tabular">
-                            {res ? `${res.extractedKt.toFixed(1)} kt` : 'Missed (0 rows)'}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="callout">
-                Click <strong>Run Baseline Burst</strong> to reproduce mid-run trigger loss on{' '}
-                <span className="mono">PMET_Q3_2026_v1</span>.
-              </div>
-            )}
           </div>
-
-          {/* Isolated Durable Outbox Lane */}
-          <div
-            className={`card card-elevated lane-card ${
-              durable.summary.committedResultsCount === 2
-                ? 'lane-card--pass'
-                : filing2Queued
-                  ? 'lane-card--warn'
-                  : 'lane-card--copper'
-            }`}
-            data-testid="durable-lane"
-          >
-            <div className="card-header">
-              <div>
-                <div className="card-eyebrow">After · Durable Outbox Recovery</div>
-                <h3 className="card-title">Durable Outbox · Archive + Restart + Replay</h3>
-                <p className="card-subtitle">
-                  Archives exact filing bytes, binds triggers to revision + SHA-256, survives a real
-                  worker PID restart, and deduplicates replays.
-                </p>
-              </div>
-              <span
-                className={`badge ${
-                  durable.summary.committedResultsCount === 2
-                    ? 'badge-pass'
-                    : filing2Queued
-                      ? 'badge-warn'
-                      : 'badge-neutral'
-                }`}
-                data-testid="durable-status-badge"
-              >
-                {durable.summary.committedResultsCount === 2
-                  ? '2/2 committed · 0 dropped'
-                  : filing2Queued
-                    ? '1 completed · Filing #2 QUEUED'
-                    : 'Ready to run'}
-              </span>
-            </div>
-
-            <div className="action-row" style={{ marginBottom: 12 }}>
-              <button
-                type="button"
-                className={`btn ${!filing2Queued && !filing2Completed ? 'btn-primary' : ''}`}
-                disabled={busy}
-                data-testid="btn-run-durable-burst"
-                onClick={() =>
-                  void runAction(api.runDurableBurst, (next) => {
-                    onUpdate(next);
-                    setNotice(
-                      'Durable burst archived both filings: Filing #1 completed on Worker #1 while Filing #2 stays persisted QUEUED.'
-                    );
-                  })
-                }
-              >
-                1. Publish Durable Burst
-              </button>
-              <button
-                type="button"
-                className={`btn ${filing2Queued ? 'btn-primary' : ''}`}
-                disabled={busy || !filing2Queued}
-                data-testid="btn-restart-worker"
-                onClick={() =>
-                  void runAction(api.restartWorkerAndDrain, (next) => {
-                    onUpdate(next);
-                    setNotice(
-                      `Worker restarted (now ${next.activeWorker?.workerInstanceId} · PID ${next.activeWorker?.pid}); queued PMET_Q3_2026_v1 drained from archived bytes.`
-                    );
-                  })
-                }
-              >
-                2. Restart Worker & Drain
-              </button>
-              <button
-                type="button"
-                className={`btn ${filing2Completed && durable.summary.deduplicatedReplays === 0 ? 'btn-primary' : ''}`}
-                disabled={busy || !filing2Completed}
-                data-testid="btn-replay-trigger"
-                onClick={() =>
-                  void runAction(
-                    () => api.replayTrigger('durable_outbox', 'PMET_Q3_2026_v1'),
-                    (res) => {
-                      onUpdate(res.state);
-                      setNotice(
-                        'Replayed PMET_Q3_2026_v1 trigger: deduplicated cleanly (still 1 extraction per filing revision).'
-                      );
-                    }
-                  )
-                }
-              >
-                3. Replay Filing #2
-              </button>
-            </div>
-
-            <div className="metric-strip" style={{ marginBottom: 12 }}>
-              <div className="metric-box">
-                <div className="metric-label">Queued</div>
-                <div className="metric-value tabular" data-testid="durable-queued-count">
-                  {durable.summary.queuedCount}
-                </div>
-              </div>
-              <div className="metric-box">
-                <div className="metric-label">Committed results</div>
-                <div
-                  className="metric-value tabular"
-                  style={{
-                    color:
-                      durable.summary.committedResultsCount === 2 ? 'var(--pass-ink)' : undefined,
-                  }}
-                  data-testid="durable-committed-count"
-                >
-                  {durable.summary.committedResultsCount}
-                </div>
-              </div>
-              <div className="metric-box metric-box--copper">
-                <div className="metric-label">Distinct worker PIDs</div>
-                <div
-                  className={`metric-value tabular ${durableWorkerPids.size >= 2 ? 'metric-value--copper' : ''}`}
-                  data-testid="durable-worker-pids-count"
-                >
-                  {durableWorkerPids.size}
-                </div>
-              </div>
-              <div className="metric-box">
-                <div className="metric-label">Replays deduplicated</div>
-                <div className="metric-value tabular" data-testid="durable-replays-count">
-                  {durable.summary.deduplicatedReplays}
-                </div>
-              </div>
-            </div>
-
-            {durable.triggers.length > 0 ? (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Filing rev</th>
-                      <th>Archive hash</th>
-                      <th>Status</th>
-                      <th>Worker PID</th>
-                      <th>Result</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {durable.triggers.map((t) => {
-                      const res = durable.results.find(
-                        (r) => r.filingId === t.filingId && r.docHash === t.docHash
-                      );
-                      return (
-                        <tr key={t.triggerId}>
-                          <td className="mono">
-                            {t.filingId}_{t.docRevision}
-                          </td>
-                          <td className="mono">{t.docHash.slice(0, 10)}</td>
-                          <td>
-                            <span
-                              className={`badge ${
-                                t.status === 'COMPLETED'
-                                  ? 'badge-pass'
-                                  : t.status === 'QUEUED'
-                                    ? 'badge-warn'
-                                    : 'badge-accent'
-                              }`}
-                            >
-                              {t.status}
-                            </span>
-                          </td>
-                          <td className="mono tabular">
-                            {res ? `${res.workerInstanceId} (${res.workerPid})` : 'Awaiting restart'}
-                          </td>
-                          <td className="tabular nowrap-cell">
-                            {res
-                              ? `${res.extractedKt.toFixed(1)} kt · SHA ok`
-                              : 'Persisted in outbox'}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="callout">
-                Run steps <strong>1 → 2 → 3</strong> to see Filing #2 survive a real OS worker
-                restart and remain idempotent under replay.
-              </div>
-            )}
+          <FilingPaths lane={baseline} />
+          <div className="filing-counts">
+            <span>Submitted <b>{baseline.summary.publishedCount}</b></span>
+            <span>Skipped <b data-testid="baseline-skipped-count">{baseline.summary.skippedCount}</b></span>
           </div>
-        </div>
+          <div className="filing-controls">
+            <button
+              type="button"
+              className={`btn ${!baseline.triggers.length && !durable.triggers.length ? 'btn-primary' : ''}`}
+              disabled={busy}
+              data-testid="btn-run-baseline"
+              onClick={() => void runAction(api.runBaselineBurst, (next) => {
+                onUpdate(next);
+                setNotice('The worker finished Andes Resources but skipped Pacific Metals. No second result was saved.');
+              })}
+            >
+              Run baseline
+            </button>
+          </div>
+        </section>
+
+        <section className="filing-lane" data-testid="durable-lane">
+          <div className="filing-heading">
+            <div>
+              <h3>Durable queue</h3>
+              <p>Keep the second filing through a restart.</p>
+            </div>
+            <div className="filing-total" data-testid="durable-status-badge"
+              style={{ color: filing2Completed ? 'var(--pass-ink)' : filing2Queued ? 'var(--warn-ink)' : undefined }}>
+              <strong data-testid="durable-committed-count">{durable.summary.committedResultsCount}</strong>
+              {' / 2'}<small>extracted</small>
+            </div>
+          </div>
+          <FilingPaths lane={durable} />
+          <div className="filing-counts">
+            <span>Queued <b data-testid="durable-queued-count">{durable.summary.queuedCount}</b></span>
+            <span>Workers <b data-testid="durable-worker-pids-count">{durableWorkerPids.size}</b></span>
+            <span>Replays blocked <b data-testid="durable-replays-count">{durable.summary.deduplicatedReplays}</b></span>
+          </div>
+          <div className="filing-controls">
+            <button
+              type="button"
+              className={`btn ${baseline.triggers.length && !durable.triggers.length ? 'btn-primary' : ''}`}
+              disabled={busy}
+              data-testid="btn-run-durable-burst"
+              onClick={() => void runAction(api.runDurableBurst, (next) => {
+                onUpdate(next);
+                setNotice('Both filings are archived. Pacific Metals is waiting in SQLite. Restart the worker to recover it.');
+              })}
+            >
+              Run with queue
+            </button>
+            <button
+              type="button"
+              className={`btn ${filing2Queued ? 'btn-primary' : ''}`}
+              disabled={busy || !filing2Queued}
+              data-testid="btn-restart-worker"
+              onClick={() => void runAction(api.restartWorkerAndDrain, (next) => {
+                onUpdate(next);
+                setNotice(`Worker ${next.activeWorker?.pid} recovered Pacific Metals from the archive. Both filings are now available.`);
+              })}
+            >
+              Restart worker
+            </button>
+            <button
+              type="button"
+              className={`btn ${filing2Completed && !durable.summary.deduplicatedReplays ? 'btn-primary' : ''}`}
+              disabled={busy || !filing2Completed}
+              data-testid="btn-replay-trigger"
+              onClick={() => void runAction(
+                () => api.replayTrigger('durable_outbox', 'PMET_Q3_2026_v1'),
+                (res) => {
+                  onUpdate(res.state);
+                  setNotice('Pacific Metals was already processed. Replaying the filing created no duplicate result.');
+                }
+              )}
+            >
+              Replay filing
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <div className="filing-note" role="status">
+        <svg aria-hidden="true" viewBox="0 0 20 20" stroke="currentColor" strokeLinecap="round" fill="none" strokeWidth="1.6">
+          <circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 6v.2"/>
+        </svg>
+        {busy ? 'Processing…' : notice ?? 'Compare the same two filings with and without a queue. Each run uses its own results.'}
       </div>
 
       {/* Mid-Claim Worker Crash & Lease Recovery Panel */}
       <div className="card" data-testid="midclaim-panel">
         <div className="card-header">
           <div>
-            <div className="card-eyebrow">Fault Injection · Lease Reclaim & Idempotency</div>
-            <h3 className="card-title">Mid-Claim Worker Crash & Duplicate Re-Attempt Proof</h3>
+            <h3 className="card-title">Crash recovery</h3>
             <p className="card-subtitle">
-              Stops Worker A immediately after it claims <span className="mono">PMET_Q3_2026_v1</span>{' '}
-              (before commit), spawns Worker B to reclaim the expired lease, and forces a second
-              processing attempt to verify exactly 1 committed extraction result.
+              Stop a worker before it saves the result, retry the job and check for duplicates.
             </p>
           </div>
           <button
@@ -416,12 +245,12 @@ export const TriggersDemo: React.FC<Props> = ({ state, busy, setBusy, onUpdate, 
                   rowsAfterRecoveryAndReattempt: res.rowsAfterRecoveryAndReattempt,
                 });
                 setNotice(
-                  `Mid-claim crash verified: ${res.crashedWorkerId} (PID ${res.crashedWorkerPid}) stopped after claim; ${res.recoveryWorkerId} (PID ${res.recoveryWorkerPid}) recovered and committed ${res.rowsAfterRecoveryAndReattempt} row even after a forced re-attempt.`
+                  `Worker ${res.crashedWorkerPid} stopped. Worker ${res.recoveryWorkerPid} took over and saved ${res.rowsAfterRecoveryAndReattempt} result across two attempts.`
                 );
               })
             }
           >
-            Run Mid-Claim Crash & Recovery Test
+            Test crash recovery
           </button>
         </div>
 
@@ -468,24 +297,43 @@ export const TriggersDemo: React.FC<Props> = ({ state, busy, setBusy, onUpdate, 
               <div className="metric-note">Unique per (lane, filing, rev, hash)</div>
             </div>
           </div>
-        ) : (
-          <div className="callout">
-            Click <strong>Run Mid-Claim Crash & Recovery Test</strong> to exercise lease expiry
-            reclaim after an abrupt pre-commit worker exit and commit-level deduplication.
-          </div>
-        )}
+        ) : null}
       </div>
 
       {/* Technical Details: Archived Bytes & Worker Lifecycle */}
       <details className="disclosure">
         <summary>
           <span>
-            Archived filing bytes ({state.archives.length}) & worker OS lifecycle (
+            Archived filings ({state.archives.length}) and worker history (
             {state.workerHistory.length})
           </span>
           <span className="mono">Inspect SQLite WAL evidence</span>
         </summary>
         <div className="disclosure-body section-stack">
+          {[baseline, durable].map((lane, index) => lane.triggers.length > 0 && (
+            <div key={index} className="table-wrap">
+              <table>
+                <caption>{index === 0 ? 'Skip when busy' : 'Durable queue'}</caption>
+                <thead>
+                  <tr><th>Filing</th><th>SHA-256</th><th>Status</th><th>Worker</th><th>Result</th></tr>
+                </thead>
+                <tbody>
+                  {lane.triggers.map((trigger) => {
+                    const result = lane.results.find((row) => row.triggerId === trigger.triggerId);
+                    return (
+                      <tr key={trigger.triggerId}>
+                        <td className="mono">{trigger.filingId}_{trigger.docRevision}</td>
+                        <td className="mono">{trigger.docHash.slice(0, 16)}…</td>
+                        <td>{trigger.status}</td>
+                        <td>{result ? `${result.workerInstanceId} (PID ${result.workerPid})` : 'None'}</td>
+                        <td>{result ? `${result.extractedKt.toFixed(1)} kt · ${result.hashVerified ? 'Hash verified' : 'Unverified'}` : 'No result'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ))}
           {state.archives.length > 0 && (
             <div className="table-wrap">
               <table>
