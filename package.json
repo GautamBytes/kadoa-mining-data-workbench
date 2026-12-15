@@ -16,8 +16,7 @@
     "reset": "tsx src/server/cli.ts reset",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "vitest run tests/workbench.test.ts",
-    "test:e2e": "playwright test",
-    "screenshots": "tsx scripts/capture-screenshots.ts"
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@fontsource/inter": "^5.2.6",

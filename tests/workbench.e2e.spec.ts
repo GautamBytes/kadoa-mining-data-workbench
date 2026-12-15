@@ -120,7 +120,7 @@ function attachNetworkAndErrorGuards(page: import('@playwright/test').Page) {
   return { outbound, consoleErrors, pageErrors };
 }
 
-test('Flow 1 (Lead): Durable Workflow Triggers survives worker restart, replay, and mid-claim crash', async ({
+test('Flow 1: Durable Workflow Triggers survives worker restart, replay, and mid-claim crash', async ({
   page,
 }) => {
   const guards = attachNetworkAndErrorGuards(page);
@@ -367,7 +367,7 @@ test('Responsive layouts (1440x900 desktop & 390x844 mobile) have zero horizonta
   expect(guards.pageErrors).toEqual([]);
 });
 
-test('Recording opens on Pipelines and preserves both dates after a correction', async ({ page }) => {
+test('Direct navigation to Pipelines, cross-view state, and historical results after a correction', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(baseUrl + '/#pipelines');
   await expect(page.getByRole('heading', { name: 'Extraction review' })).toBeVisible();
